@@ -981,6 +981,16 @@ export function bloodAt(bilans, asOf, profile = {}) {
 export function prepare(input) {
   const cal = makeCalendar(input.timeZone);
   const days = buildDays(input.quarters ?? [], cal);
+  // Les résumés Xiaomi contiennent le total journalier des pas. Ils remplacent
+  // la somme des échantillons minute (ou créent le jour) quand ceux-ci manquent.
+  for (const x of input.dailySteps ?? []) {
+    let d = days.get(x.key);
+    if (!d) {
+      d = { key: x.key, samples: 0, steps: 0, hrMinutes: 0, quarters: 0, valid: false };
+      days.set(x.key, d);
+    }
+    d.steps = x.steps;
+  }
   const { nights, naps } = buildNights(input.sessions ?? [], cal);
   const w = workoutsOf(input.workouts ?? [], cal);
   return {
@@ -1466,11 +1476,12 @@ export function analyze(base, opts = {}) {
 
 // ================= Export Gadgetbridge : tables et codes =================
 
-export const APP_VERSION = '2.6.0';
+export const APP_VERSION = '2.6.1';
 
 // Tables lues (schéma Gadgetbridge 160, GBDaoGenerator.java).
 const T_ACT = 'XIAOMI_ACTIVITY_SAMPLE';
 const T_SLEEP = 'XIAOMI_SLEEP_TIME_SAMPLE';
+const T_DAILY = 'XIAOMI_DAILY_SUMMARY_SAMPLE';
 const T_WORKOUT = 'BASE_ACTIVITY_SUMMARY';
 const T_FILE = 'XIAOMI_ACTIVITY_FILE';
 const T_USER = 'USER';
@@ -1479,6 +1490,7 @@ const T_ATTR = 'USER_ATTRIBUTES';
 const TABLES = [
   [T_ACT, ['TIMESTAMP']],
   [T_SLEEP, ['TIMESTAMP', 'WAKEUP_TIME']],
+  [T_DAILY, ['TIMESTAMP']],
   [T_WORKOUT, ['START_TIME', 'END_TIME']],
   ['DEVICE', []],
   [T_FILE, ['TIMESTAMP']],
@@ -1728,7 +1740,7 @@ export function readExport(db, clock, now, extra = {}) {
   const missing = REQUIRED.filter(t => !tables.has(t));
   if (missing.length) throw new UserError(`Export non reconnu (table absente : ${missing.join(', ')}).`);
   const cols = {};
-  for (const t of [T_ACT, T_SLEEP, T_WORKOUT]) cols[t] = tables.has(t) ? columnsOf(db, t) : new Set();
+  for (const t of [T_ACT, T_SLEEP, T_DAILY, T_WORKOUT]) cols[t] = tables.has(t) ? columnsOf(db, t) : new Set();
   const has = (t, c) => cols[t].has(c);
   // Unité de chaque colonne d'horodatage, détectée sur les données.
   const unitOf = (t, c, fallback) => {
@@ -1747,6 +1759,23 @@ export function readExport(db, clock, now, extra = {}) {
   const scope = t => (dev !== null && has(t, 'DEVICE_ID') ? { sql: 'DEVICE_ID = ?', p: [dev] } : { sql: '1 = 1', p: [] });
   const sa = scope(T_ACT);
   const lastDataMs = toMs(one(db, `SELECT MAX(TIMESTAMP) AS hi FROM ${q(T_ACT)} WHERE ${sa.sql}`, sa.p).hi, actUnit);
+
+  // Dernier résumé de chaque jour local : Gadgetbridge conserve parfois les pas
+  // journaliers alors que les échantillons minute de cette journée manquent.
+  const dailySteps = [];
+  if (tables.has(T_DAILY) && has(T_DAILY, 'TIMESTAMP') && has(T_DAILY, 'STEPS')) {
+    const sd = scope(T_DAILY);
+    const uDaily = unitOf(T_DAILY, 'TIMESTAMP', 'ms');
+    const summaries = rows(db, `SELECT TIMESTAMP AS t, STEPS AS steps FROM ${q(T_DAILY)} WHERE ${sd.sql} AND TIMESTAMP > 0 AND STEPS IS NOT NULL ORDER BY TIMESTAMP`, sd.p);
+    const latestByDay = new Map();
+    for (const r of summaries) {
+      const t = toMs(r.t, uDaily);
+      const key = clock.dayKey(t);
+      const prev = latestByDay.get(key);
+      if (!prev || t > prev.t) latestByDay.set(key, { key, t, steps: r.steps });
+    }
+    dailySteps.push(...latestByDay.values());
+  }
 
   // Profil : date de naissance (âge civil, zones cardiaques), sexe, taille et poids (estimation de la VO2 max).
   let profile = null;
@@ -1789,7 +1818,9 @@ export function readExport(db, clock, now, extra = {}) {
       .map(r => ({ start: toMs(r.s, u1), end: toMs(r.e, u2) ?? 0, kind: r.k, raw: r.r instanceof Uint8Array ? r.r : null }));
   }
 
-  const base = prepare({ timeZone: clock.timeZone, lastDataMs, quarters, sessions, workouts });
+  const summaryLastMs = dailySteps.reduce((hi, x) => Math.max(hi, x.t), 0);
+  const newestDataMs = Math.max(lastDataMs ?? 0, summaryLastMs) || null;
+  const base = prepare({ timeZone: clock.timeZone, lastDataMs: newestDataMs, quarters, dailySteps, sessions, workouts });
 
   // FC de repos nocturne (M8, et FC de repos des zones) : FC minute par minute pendant les sessions de chaque nuit
   // valide ; calc.js en garde la moyenne de la moitié la plus basse (au moins 60 minutes).
@@ -1847,7 +1878,7 @@ export function readExport(db, clock, now, extra = {}) {
     body: Boolean(calcProfile?.height && calcProfile?.weight),
     zones: floor !== null,
   };
-  return { result, base, profile, usable, lastDataMs, info, calc };
+  return { result, base, profile, usable, lastDataMs: newestDataMs, info, calc };
 }
 
 // ================= Diagnostic =================

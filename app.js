@@ -1137,7 +1137,7 @@ function staleBanner() {
   const d = state.data;
   if (DEMO !== null || !d?.lastDataMs || Date.now() - d.lastDataMs <= STALE_MS) return null;
   return h('p', { class: 'banner banner-warn', role: 'note' }, icon('alert'),
-    h('span', null, `Export ancien (dernière donnée ${agoText(Date.now() - d.lastDataMs)}) : dans Gadgetbridge, synchronise puis lance « Run AutoExport now ».`));
+    h('span', null, `Données anciennes (dernière donnée ${agoText(Date.now() - d.lastDataMs)}). Vérifie que le bracelet a bien synchronisé dans Gadgetbridge, puis exporte à nouveau la base : relancer l’export seul ne récupère pas de nouvelles données.`));
 }
 function renderToday() {
   const r = state.data.result;
