@@ -373,36 +373,17 @@ function gapPhrase(gap) {
   return `${dec1(r)} ${yearWord(r)} ${word}`;
 }
 const PACE_WORD = { reversing: 'âge bio en baisse', slowing: 'lent', steady: 'au rythme du temps', accelerated: 'rapide' };
-function paceTitle(v) {
-  const r = round1(v);
-  return r < 0 ? 'Tu rajeunis' : r < 1 ? 'Sur la bonne voie' : r < 2 ? 'Au rythme du temps' : "Ça s'accélère";
-}
-function paceSentence(v) {
-  const r = round1(v);
-  if (r < 0) return "À ce rythme, ton âge bio baisse : tes 30 derniers jours font nettement mieux que tes 6 mois.";
-  if (r < 1) return 'Ton rythme est lent : tu vieillis moins vite que le temps.';
-  if (r === 1) return 'Ton rythme suit le temps : tes 30 derniers jours valent tes 6 derniers mois.';
-  if (r < 2) return 'Ton rythme dépasse le temps : tes 30 derniers jours font moins bien que tes 6 mois.';
-  return "Ton rythme s'emballe : tes 30 derniers jours font nettement moins bien que tes 6 mois.";
-}
-function changeSentence(m) {
-  if (!m.prev || !finite(m.prev.bio)) return m.official ? 'Premier calcul de ton âge bio.' : 'Premier dimanche calculé.';
-  const d = round1(m.bio - m.prev.bio);
-  const when = m.official ? 'cette semaine' : 'cette semaine-là';
-  if (d === 0) return `Ton âge bio n'a pas bougé ${when}.`;
-  return `Ton âge bio a ${d < 0 ? 'baissé' : 'augmenté'} de ${dec1(d)} ${yearWord(d)} ${when}.`;
-}
 function verdict(ind) {
   if (!ind.present) return null;
   if (!finite(ind.delta30) || !finite(ind.value30)) {
-    return { title: 'Moyenne sur 6 mois', text: 'Pas de comparaison sur 30 jours pour l\'instant.' };
+    return { title: 'Moyenne sur 6 mois', text: 'Comparaison sur 30 jours disponible après 30 jours de données.' };
   }
   const diff = ind.delta30 - ind.delta;
-  if (diff <= -0.25) return { title: 'Gros progrès', text: 'Tes 30 derniers jours font nettement mieux que ta moyenne sur 6 mois : continue, ton âge bio baissera avec le temps.' };
-  if (diff <= -0.05) return { title: 'En progrès', text: 'Tes 30 derniers jours font mieux que ta moyenne sur 6 mois.' };
-  if (diff < 0.05) return { title: 'Stable', text: 'Tes 30 derniers jours ressemblent à ta moyenne sur 6 mois.' };
-  if (diff < 0.25) return { title: 'En recul', text: 'Tes 30 derniers jours font un peu moins bien que ta moyenne sur 6 mois.' };
-  return { title: 'À travailler', text: 'Tes 30 derniers jours font nettement moins bien que ta moyenne sur 6 mois : ton âge bio risque de monter.' };
+  if (diff <= -0.25) return { title: 'Gros progrès', text: 'Tes 30 derniers jours font nettement mieux que ta moyenne sur 6 mois.' };
+  if (diff <= -0.05) return { title: 'En progrès', text: 'Tes 30 derniers jours dépassent ta moyenne sur 6 mois.' };
+  if (diff < 0.05) return { title: 'Stable', text: 'Tes 30 derniers jours suivent ta moyenne sur 6 mois.' };
+  if (diff < 0.25) return { title: 'En recul', text: 'Tes 30 derniers jours sont légèrement en retrait.' };
+  return { title: 'À travailler', text: 'Tes 30 derniers jours sont nettement en retrait.' };
 }
 // Valeur provisoire : moyenne de peu de mesures, sans comparaison sur 30 jours.
 const POINT_WORD = { M1: 'nuit', M2: 'nuit', M8: 'nuit', M3: 'jour', M4: 'jour', M5: 'jour', M6: 'jour' };
@@ -487,7 +468,14 @@ function ageModel() {
 
 // ================= Composants =================
 
-function topbar({ title, sub = '', back = false, right = null, subId = null }) {
+function topbar({ title, sub = '', back = false, right = null, subId = null, large = false }) {
+  if (large) {
+    return h('header', { class: 'topbar topbar-lg' },
+      h('div', { class: 'topbar-main' },
+        h('h1', { class: 'topbar-title', tabindex: '-1' }, title),
+        sub ? h('p', { class: 'topbar-sub', id: subId }, sub) : null),
+      right);
+  }
   return h('header', { class: 'topbar' },
     back ? h('button', { class: 'icon-btn', type: 'button', 'data-back': true, 'aria-label': 'Retour' }, icon('back')) : h('span', { class: 'topbar-slot' }),
     h('div', { class: 'topbar-center' },
@@ -495,7 +483,7 @@ function topbar({ title, sub = '', back = false, right = null, subId = null }) {
       sub ? h('p', { class: 'topbar-sub', id: subId }, sub) : null),
     right ?? h('span', { class: 'topbar-slot' }));
 }
-const infoBtn = (sheet, label) => h('button', { class: 'icon-btn', type: 'button', 'data-sheet': sheet, 'aria-label': label }, icon('info'));
+const infoBtn = (sheet, label, cls = '') => h('button', { class: `icon-btn icon-btn-info ${cls}`.trim(), type: 'button', 'data-sheet': sheet, 'aria-label': label }, icon('info'));
 const chip = (text, cls = '') => h('span', { class: `chip ${cls}`.trim() }, text);
 // legend : true = moyennes 6 mois et 30 jours ; 'avg' = une seule moyenne (valeur provisoire récente).
 const secHead = (title, id, legend = false, extra = null) => h('div', { class: 'sec-head' },
@@ -867,27 +855,20 @@ function renderAge() {
   const view = $('v-age');
   const m = ageModel();
   const r = state.data.result;
-  let sub = '';
-  if (m.kind === 'value') {
-    if (m.provisional) sub = 'Valeur provisoire';
-    else if (!m.official) sub = `Dimanche ${dayMonth(m.key)}`;
-    else if (m.paused) sub = 'Mises à jour en pause';
-    else if (finite(m.off.nextUpdateDays)) sub = m.off.nextUpdateDays <= 1 ? 'Prochaine mise à jour demain' : `Prochaine mise à jour dans ${m.off.nextUpdateDays} j`;
-  } else if (m.kind === 'waiting') sub = 'En attente de données';
-  const kids = [topbar({ title: 'Âge bio', sub, right: infoBtn('age', "Comprendre l'âge bio") })];
+  view.classList.remove('is-younger', 'is-older', 'is-ontrack');
+  if (m.kind === 'value') view.classList.add(`is-${m.ageState}`);
+  const kids = [topbar({ title: 'Âge bio', right: infoBtn('age', "Comprendre l'âge bio") })];
   if (m.kind === 'nodata' || m.kind === 'profile') kids.push(ageEmpty(m.kind));
   else if (m.kind === 'waiting') kids.push(ageWaiting(r));
   else {
     const reveal = state.reveal;
     state.reveal = false;
     kids.push(h('div', { class: 'hero' }, m.provisional ? dayHead(m) : weekNav(m), orbFigure(m, { count: reveal }), heroMeta(m)),
-      m.official || m.provisional ? upcomingList(r, m) : null,
-      paceSection(m, reveal), m.provisional ? null : callout(m),
+      paceSection(m, reveal),
       ...GROUPS.map(g => indSection(g, m)),
       bloodSection(m),
       m.official || m.provisional ? leversSection(r) : null,
-      trendSection(r.curve ?? []),
-      note('Estimation personnelle, pas un avis médical.', 'page-foot'));
+      trendSection(r.curve ?? []));
   }
   fill(view, kids);
   renderCompact(m);
@@ -918,54 +899,53 @@ function weekNav(m) {
   const prevKey = m.idx > 0 ? m.curve[m.idx - 1].key : null;
   const nextKey = m.idx < n - 1 ? m.curve[m.idx + 1].key : null;
   return h('nav', { class: 'week', 'aria-label': 'Semaine affichée' },
-    h('button', { class: 'icon-btn', type: 'button', 'data-week': '-1', disabled: !prevKey, 'aria-label': prevKey ? `Semaine précédente, ${weekLabel(prevKey)}` : 'Pas de semaine précédente' }, icon('back')),
+    h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'data-week': '-1', disabled: !prevKey, 'aria-label': prevKey ? `Semaine précédente, ${weekLabel(prevKey)}` : 'Pas de semaine précédente' }, icon('back')),
     h('p', { class: 'week-label', 'aria-live': 'polite' }, h('span', { class: 'visually-hidden' }, 'Semaine du '), weekLabel(m.key)),
-    h('button', { class: 'icon-btn', type: 'button', 'data-week': '1', disabled: !nextKey, 'aria-label': nextKey ? `Semaine suivante, ${weekLabel(nextKey)}` : 'Pas de semaine suivante' }, icon('next')));
+    h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'data-week': '1', disabled: !nextKey, 'aria-label': nextKey ? `Semaine suivante, ${weekLabel(nextKey)}` : 'Pas de semaine suivante' }, icon('next')));
 }
-// Sous l'orbe, une ligne discrète : âge civil · intervalle · fiabilité (touche : sa fiche) ; « En pause » en pastille.
+// Sous l'orbe : statut éventuel (En pause / Provisoire) + âge civil + aperçu du jour (les détails statistiques vivent dans (i)).
 function heroMeta(m) {
   const off = m.off;
+  const r = state.data.result;
   const items = [];
-  if (m.paused) items.push(chip('En pause', 'chip-warn'));
-  if (finite(m.civil)) items.push(h('span', null, `Âge civil ${nf1.format(round1(m.civil))}`));
-  if (m.official && finite(off.interval?.lo) && finite(off.interval?.hi)) {
-    items.push(h('button', { class: 'meta-btn', type: 'button', 'data-sheet': 'age', 'aria-label': `Précision : intervalle à 95 % de ${fmtAge(off.interval.lo)} à ${fmtAge(off.interval.hi)} ans` },
-      `${fmtAge(off.interval.lo)} – ${fmtAge(off.interval.hi)}`));
+  if (m.paused) {
+    const left = r.unlock?.nightsToGo;
+    items.push(h('button', { class: 'chip chip-warn chip-btn', type: 'button', 'data-sheet': 'age' },
+      finite(left) && left > 0 ? `En pause · ${plural(left, 'nuit')}` : 'En pause'));
+  } else if (m.provisional) {
+    items.push(h('button', { class: 'chip chip-btn', type: 'button', 'data-sheet': 'age' }, 'Provisoire'));
   }
-  if (finite(m.reliability?.score)) {
-    const text = `Fiabilité ${relText(m.reliability.score)}`;
-    items.push(m.official || m.provisional
-      ? h('button', { class: 'meta-btn', type: 'button', 'data-sheet': 'fiabilite', 'aria-label': `${text} : en savoir plus` }, text)
-      : h('span', null, text));
-  } else if (m.calibrating) {
-    items.push(h('span', null, m.official && finite(off.validDays) ? `Calibrage ${int(Math.min(off.validDays, 90))}/90 j` : 'Calibrage'));
-  }
-  const pv = state.data.result.preview;
+  if (finite(m.civil)) items.push(h('span', { class: 'hero-civil' }, `Âge civil ${nf1.format(round1(m.civil))}`));
+  const backCurrent = !m.provisional && !m.official
+    ? h('button', { class: 'pill-btn', type: 'button', 'data-week': 'latest' }, 'Revenir à cette semaine')
+    : null;
+  const pv = r.preview;
   const preview = m.official && pv && finite(pv.bio) && pv.key !== off.key
-    ? h('button', { class: 'preview', type: 'button', 'data-sheet': 'apercu', 'aria-label': `Aperçu du jour : ${fmtAge(pv.bio)} ans${finite(pv.pace?.value) ? `, rythme ${num1(pv.pace.value)} fois` : ''}. La valeur officielle arrive dimanche.` },
-      chip('Aperçu du jour', 'chip-preview'),
+    ? h('button', { class: 'preview', type: 'button', 'data-sheet': 'apercu', 'aria-label': `Aperçu du jour : ${fmtAge(pv.bio)} ans${finite(pv.pace?.value) ? `, rythme ${num1(pv.pace.value)} fois` : ''}.` },
+      h('span', { class: 'preview-tag' }, "Aujourd'hui"),
       h('span', { class: 'preview-val' }, h('b', { class: 'num' }, fmtAge(pv.bio)), ' ans',
         finite(pv.pace?.value) ? [h('span', { class: 'dot-sep' }, '·'), h('b', { class: 'num' }, fmtPace(pv.pace.value))] : null),
-      h('span', { class: `preview-delta ${impactCls(pv.bio - off.bio)}` }, `${signed1(pv.bio - off.bio)} ${yearWord(pv.bio - off.bio)} depuis dimanche`))
+      round1(pv.bio - off.bio) !== 0
+        ? h('span', { class: `preview-delta ${impactCls(pv.bio - off.bio)}` }, signed1(pv.bio - off.bio))
+        : null)
     : null;
-  return h('div', { class: 'hero-meta' }, items.length ? h('p', { class: 'hero-line' }, items) : null, preview);
+  return h('div', { class: 'hero-meta' }, items.length ? h('p', { class: 'hero-line' }, items) : null, backCurrent, preview);
 }
-// « À venir » : ce qui n'est pas encore disponible, une ligne par élément (quand, ou comment), le plus proche d'abord.
+// « À venir » (affiché dans la fiche (i) de l'âge bio).
 const UPCOMING = { official: 'Valeur officielle', pace: 'Rythme de vieillissement' };
-// « durée du sommeil », « activité », « renforcement » → « Durée du sommeil, activité et renforcement » (sans doublon).
 const listFr = names => {
   const u = [...new Set(names)];
   return capital(u.length > 1 ? `${u.slice(0, -1).join(', ')} et ${u[u.length - 1]}` : u[0]);
 };
-function upcomingList(r, m) {
+function upcomingItems(r, m) {
+  if (!r) return [];
   const items = (r.upcoming ?? []).map(u => ({
     what: UPCOMING[u.id] ?? u.id,
     when: u.date ? `le ${dayMonth(u.date)}` : `dans ${plural(u.count, ...u.unit)}`,
     at: u.date ?? addDays(r.lastKey, u.count),
   }));
-  // Indicateurs absents, regroupés par raison (« dans 4 jours valides » : activité et renforcement).
   const groups = new Map();
-  for (const ind of m.indicators ?? []) {
+  for (const ind of m?.indicators ?? []) {
     if (ind.present || ind.estimated || !ind.reason || !IND[ind.id]) continue;
     if (!groups.has(ind.reason)) groups.set(ind.reason, { names: [], wait: ind.wait });
     groups.get(ind.reason).names.push(IND[ind.id].short);
@@ -973,32 +953,16 @@ function upcomingList(r, m) {
   for (const [reason, g] of groups) {
     items.push({ what: listFr(g.names), when: reason, at: g.wait ? addDays(r.lastKey, g.wait) : '9999' });
   }
-  if (!items.length) return null;
   items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return h('section', { class: 'soon', 'aria-label': 'À venir' },
-    h('ul', { class: 'soon-list' }, items.map(x => h('li', null, icon('lock'), h('span', { class: 'soon-what' }, x.what), h('span', { class: 'soon-when' }, x.when)))));
+  return items;
 }
 function paceSection(m, animate) {
   if (!finite(m.pace)) return null;
   return h('section', { class: 'pace', 'aria-labelledby': 'pace-title' },
     h('div', { class: 'pace-head' },
       h('h2', { class: 'pace-title', id: 'pace-title' }, 'Rythme de vieillissement'),
-      h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'data-sheet': 'rythme', 'aria-label': 'Comprendre le rythme de vieillissement' }, icon('info'))),
+      infoBtn('rythme', 'Comprendre le rythme de vieillissement', 'icon-btn-sm')),
     gauge(m, { animate }));
-}
-function callout(m) {
-  const r = state.data.result;
-  if (m.paused) {
-    const u = r.unlock ?? {};
-    return h('div', { class: 'callout callout-pause' },
-      h('h3', { class: 'callout-title' }, 'Mises à jour en pause'),
-      h('p', { class: 'callout-text' }, `Il faut ${u.needed ?? 21} nuits valides sur les 31 derniers jours ; tu en as ${u.nightsIn31 ?? m.off.nightsIn31 ?? '—'} : encore ${plural(u.nightsToGo ?? 0, 'nuit')}.`));
-  }
-  const pace = finite(m.pace);
-  return h('div', { class: 'callout' },
-    h('h3', { class: 'callout-title' }, pace ? paceTitle(m.pace) : 'Cette semaine'),
-    h('p', { class: 'callout-text' }, pace ? `${changeSentence(m)} ${paceSentence(m.pace)}` : changeSentence(m)),
-    m.official ? null : h('button', { class: 'link-cta', type: 'button', 'data-week': 'latest' }, h('span', null, 'Revenir à cette semaine'), icon('arrow')));
 }
 function indSection(g, m) {
   const list = g.ids.map(id => m.indicators.find(x => x.id === id) ?? { id, present: false, reason: '', delta: 0 });
@@ -1006,39 +970,28 @@ function indSection(g, m) {
     secHead(g.title, `sec-${g.key}`, m.provisional && !m.recent ? 'avg' : true),
     h('div', { class: 'card ind-card' }, list.map(ind => indRow(ind, m))));
 }
-// Prise de sang : marqueurs comptés connus au jour affiché (valeurs des 12 derniers mois), du plus influent au moins
-// influent ; en sous-titre, les absents à demander au prochain bilan, dans le même ordre ; âge par organe.
-// Sans valeur, une invitation à saisir.
 const influence = id => calc.bloodInfluence(id);
 const byInfluence = (a, b) => influence(b.id ?? b) - influence(a.id ?? a);
-// « a, b et c », sans majuscule (après deux-points).
 const joinFr = names => (names.length > 1 ? `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}` : names[0] ?? '');
 const COUNT_WORD = { 2: 'deux', 3: 'trois', 4: 'quatre', 5: 'cinq' };
 function bloodSection(m) {
   const b = m.blood;
   const known = (b?.items ?? []).filter(x => x.value !== null).sort(byInfluence);
-  const head = secHead('Prise de sang', 'sec-blood', false, b?.latest ? h('span', { class: 'sec-aside' }, `au ${dayMonthYear(b.latest)}`) : null);
+  const right = h('span', { class: 'sec-extra' },
+    b?.latest ? h('span', { class: 'sec-aside' }, `au ${dayMonthYear(b.latest)}`) : null,
+    infoBtn('sang', 'Comprendre la prise de sang', 'icon-btn-sm'));
+  const head = secHead('Prise de sang', 'sec-blood', false, right);
   if (!known.length) {
     const any = blood.list.length > 0;
-    const top = [...calc.BLOOD_COUNTED].sort(byInfluence).slice(0, 3).map(id => IND[id].short);
     return h('section', { class: 'section', 'aria-labelledby': 'sec-blood' }, head,
       h('a', { class: 'card blood-cta', href: any ? '#sang' : '#bilan/nouveau' },
         h('span', { class: 'list-icon' }, icon('drop')),
         h('span', { class: 'list-main' },
-          h('span', { class: 'list-label' }, any ? 'Aucune prise de sang de moins de 12 mois' : 'Ajoute ta prise de sang'),
-          h('span', { class: 'list-sub' }, `${any ? 'Une prise de sang compte 12 mois.' : '9 analyses courantes affinent ton âge bio.'} Les plus influentes : ${joinFr(top)}.`)),
+          h('span', { class: 'list-label' }, any ? 'Aucune prise de sang récente' : 'Ajouter une prise de sang'),
+          h('span', { class: 'list-sub' }, any ? 'Validité de 12 mois dépassée' : '9 analyses pour affiner ton âge bio')),
         icon('next', 'list-chev')));
   }
-  // Absents, du plus influent au moins influent (5 au plus) ; ceux qui pèsent plus que chacune des analyses présentes.
-  const missing = b.items.filter(x => x.value === null).sort(byInfluence);
-  const strongest = Math.max(...known.map(x => influence(x.id)));
-  const ahead = Math.min(5, missing.filter(x => influence(x.id) > strongest).length);
-  const next = missing.length
-    ? h('p', { class: 'blood-next' },
-      `À demander au prochain bilan, de la plus influente à la moins influente : ${joinFr(missing.slice(0, 5).map(x => `${IND[x.id].short} (poids ${weightText(x.id)})`))}${missing.length > 5 ? '…' : ''}.`,
-      ahead ? ` ${ahead === 1 ? 'La première pèse' : `Les ${COUNT_WORD[ahead] ?? ahead} premières pèsent`} plus que chacune de tes analyses actuelles.` : '')
-    : null;
-  return h('section', { class: 'section', 'aria-labelledby': 'sec-blood' }, head, next,
+  return h('section', { class: 'section', 'aria-labelledby': 'sec-blood' }, head,
     h('div', { class: 'card ind-card' }, known.map(x => bloodRow(x, m, b.latest))),
     organsCard(b, m),
     linkCta('Mes prises de sang', '#sang'));
@@ -1056,16 +1009,17 @@ function bloodRow(x, m, latest) {
       h('span', { class: 'ind-body' }, barViz(ind, ctxAt(finite(x.age) ? x.age : m.civil)), impactEl(ind)),
       x.present ? null : h('span', { class: 'ind-reason blood-reason' }, `${capital(x.reason)}.`)));
 }
-// Âge par organe : âge civil + impact des marqueurs de l'organe (classement de Levine 2018). Grossier.
+// Âge par organe : âge civil + impact des marqueurs de l'organe (détails dans la fiche (i)).
 function organsCard(b, m) {
   if (!b.systems.length || !finite(m.civil)) return null;
   return h('div', { class: 'card organs' },
-    h('p', { class: 'card-title' }, 'Âge par organe'),
+    h('div', { class: 'card-head card-head-tight' },
+      h('p', { class: 'card-title' }, 'Âge par organe'),
+      infoBtn('organes', "Comprendre l'âge par organe", 'icon-btn-sm')),
     h('ul', { class: 'organ-list' }, b.systems.map(sy => h('li', { class: 'organ' },
       h('span', { class: 'organ-main' }, h('span', { class: 'organ-name' }, sy.label), h('span', { class: 'organ-sub' }, sy.ids.map(id => IND[id].name).join(', '))),
       h('span', { class: 'organ-age' }, h('b', { class: 'num' }, fmtAge(m.civil + sy.delta)), h('small', null, 'ans')),
-      h('span', { class: `organ-gap num ${impactCls(sy.delta)}` }, signed1(sy.delta))))),
-    note("Grossier : âge civil + impact des seules analyses de l'organe, une à quatre par organe."));
+      h('span', { class: `organ-gap num ${impactCls(sy.delta)}` }, signed1(sy.delta))))));
 }
 function leversSection(r) {
   const levers = (r.levers ?? []).filter(l => finite(l.gain) && l.gain > 0.05);
@@ -1113,8 +1067,8 @@ function renderCompact(m) {
     h('span', { class: 'compact-side' }, h('b', { class: `num is-${m.ageState}` }, round1(m.gap) === 0 ? '0,0' : dec1(m.gap)),
       h('span', null, round1(m.gap) === 0 ? 'Âge civil' : gapPhrase(m.gap).replace(/^[\d,]+ /, ''))),
     h('span', { class: 'compact-orb' }, orbFigure(m, { size: 'sm' })),
-    m.provisional
-      ? h('span', { class: 'compact-side' }, h('b', { class: 'num' }, relText(m.reliability?.score)), h('span', null, 'Fiabilité'))
+    m.provisional && !finite(m.pace)
+      ? h('span', { class: 'compact-side' }, h('b', { class: 'num' }, nf1.format(round1(m.civil))), h('span', null, 'Âge civil'))
       : h('span', { class: 'compact-side' }, h('b', { class: 'num' }, finite(m.pace) ? fmtPace(m.pace) : '—'), h('span', null, 'Rythme')));
   const orb = $('v-age').querySelector('.orb-lg');
   if (!orb || !('IntersectionObserver' in window)) return;
@@ -1129,15 +1083,14 @@ function renderCompact(m) {
 function syncLine() {
   const d = state.data;
   if (!d) return '';
-  const parts = [`Synchronisé ${agoText(Date.now() - state.loadedAt)}`];
-  if (d.lastDataMs) parts.push(`données jusqu'au ${dateFmt.format(d.lastDataMs)}, ${clock.time(d.lastDataMs)}`);
-  return parts.join(' · ');
+  if (d.lastDataMs) return `Données au ${dateFmt.format(d.lastDataMs)}, ${clock.time(d.lastDataMs)}`;
+  return `Synchronisé ${agoText(Date.now() - state.loadedAt)}`;
 }
 function staleBanner() {
   const d = state.data;
   if (DEMO !== null || !d?.lastDataMs || Date.now() - d.lastDataMs <= STALE_MS) return null;
   return h('p', { class: 'banner banner-warn', role: 'note' }, icon('alert'),
-    h('span', null, `Données anciennes (dernière donnée ${agoText(Date.now() - d.lastDataMs)}). Vérifie que le bracelet a bien synchronisé dans Gadgetbridge, puis exporte à nouveau la base : relancer l’export seul ne récupère pas de nouvelles données.`));
+    h('span', null, `Données anciennes (${agoText(Date.now() - d.lastDataMs)}) · synchronise le bracelet dans Gadgetbridge puis réexporte.`));
 }
 function renderToday() {
   const r = state.data.result;
@@ -1159,7 +1112,7 @@ function renderToday() {
       soon: paceDate ? dayMonth(paceDate) : null,
       aria: finite(pace) ? `Rythme de vieillissement : ${num1(pace)} fois` : paceDate ? `Rythme de vieillissement : disponible le ${dayMonth(paceDate)}` : 'Rythme : pas encore disponible' }));
   fill($('v-aujourdhui'),
-    topbar({ title: "Aujourd'hui", sub: syncLine(), subId: 'today-sub' }),
+    topbar({ title: "Aujourd'hui", sub: syncLine(), subId: 'today-sub', large: true }),
     staleBanner(),
     dials,
     ageCard(r),
@@ -1186,11 +1139,12 @@ function ageCard(r) {
   const m = { bio: v.bio, gap: v.gap, civil: v.civil, ageState: ageStateOf(v.gap), paused: Boolean(off?.paused) };
   const pv = r.preview;
   const meta = !off
-    ? `Provisoire · fiabilité ${relText(p.reliability?.score)}`
+    ? 'Provisoire'
     : off.paused
-      ? `En pause : encore ${plural(r.unlock?.nightsToGo ?? 0, 'nuit')}`
-      : [finite(off.nextUpdateDays) ? (off.nextUpdateDays <= 1 ? 'Mise à jour demain' : `Mise à jour dans ${off.nextUpdateDays} j`) : '',
-        pv && finite(pv.bio) && pv.key !== off.key ? `aperçu ${fmtAge(pv.bio)}` : ''].filter(Boolean).join(' · ');
+      ? `En pause · encore ${plural(r.unlock?.nightsToGo ?? 0, 'nuit')}`
+      : pv && finite(pv.bio) && pv.key !== off.key
+        ? `Aujourd'hui · ${fmtAge(pv.bio)} ans`
+        : '';
   return h('a', { class: 'card age-card', href: '#age', 'data-tab': true, 'aria-label': `Âge bio${off ? '' : ' provisoire'} ${fmtAge(v.bio)} ans, ${gapPhrase(v.gap).toLowerCase()}. ${meta}` },
     h('span', { class: 'age-card-orb', 'aria-hidden': 'true' }, orbFigure(m, { size: 'xs', label: '' })),
     h('span', { class: 'age-card-main', 'aria-hidden': 'true' },
@@ -1258,10 +1212,11 @@ function weekSection(r) {
     secHead('7 derniers jours', 'week-title'),
     rows.length ? h('ul', { class: 'card dash' }, rows) : null,
     h('div', { class: 'card table-card' },
-      h('p', { class: 'card-title' }, 'Jour par jour'),
+      h('div', { class: 'card-head' },
+        h('p', { class: 'card-title' }, 'Jour par jour'),
+        infoBtn('jours', 'Légende du tableau', 'icon-btn-sm')),
       h('div', { class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': 'Tableau des 7 derniers jours' },
-        h('table', { class: 'week-table' }, h('thead', null, head), h('tbody', null, body))),
-      note('* jour en cours · ° jour non valide (moins de 16 h de FC), ignoré du calcul. Sommeil et FC de repos : nuit finissant ce jour.')));
+        h('table', { class: 'week-table' }, h('thead', null, head), h('tbody', null, body)))));
 }
 
 // ================= Détail Sommeil =================
@@ -1295,7 +1250,7 @@ function renderSleep() {
       h('span', { class: 'band3', role: 'img', 'aria-label': b < 0 ? 'non calculé' : ['faible', 'suffisant', 'optimal'][b] }, [0, 1, 2].map(i => h('i', { class: i === b ? `on b${i}` : '' }))),
       h('span', { class: 'sleep-line-val num' }, finite(x) ? pct(x) : '—'));
   };
-  const lines = h('div', { class: 'callout callout-list' },
+  const lines = h('div', { class: 'card callout-list' },
     h('ul', { class: 'sleep-lines' },
       line('Régularité', 'clock', last.regularity, SLEEP_BANDS.reg, 'il faut 2 nuits valides juste avant')),
     h('p', { class: 'band-legend', 'aria-hidden': 'true' }, h('i', { class: 'b0' }), 'Faible', h('i', { class: 'b1' }), 'Suffisant', h('i', { class: 'b2' }), 'Optimal'));
@@ -1468,14 +1423,13 @@ function renderTrend() {
       h('td', { class: `num ${impactCls(finite(p.gap) ? p.gap : p.bio - p.civil)}` }, signed1(finite(p.gap) ? p.gap : p.bio - p.civil)),
       h('td', { class: 'num' }, finite(p.pace) ? fmtPace(p.pace) : '—')))));
   fill(view, head,
-    h('p', { class: 'page-lede' }, `${plural(curve.length, 'dimanche')} depuis le ${dayMonth(first.key)} : âge bio ${fmtAge(first.bio)} → ${fmtAge(last.bio)} ans.`),
-    pc ? h('section', { class: 'section', 'aria-labelledby': 't-pace' }, secHead('Rythme de vieillissement', 't-pace'), h('div', { class: 'card chart-card' }, pc),
-      note('Trait blanc : 1,0x, le rythme du temps. En dessous, ton âge bio avance moins vite que le calendrier.')) : null,
+    h('p', { class: 'page-lede' }, `${plural(curve.length, 'dimanche')} · ${fmtAge(first.bio)} → ${fmtAge(last.bio)} ans`),
+    pc ? h('section', { class: 'section', 'aria-labelledby': 't-pace' }, secHead('Rythme de vieillissement', 't-pace'), h('div', { class: 'card chart-card' }, pc)) : null,
     ac ? h('section', { class: 'section', 'aria-labelledby': 't-age' }, secHead('Âge bio', 't-age'), h('div', { class: 'card chart-card' }, ac,
       h('span', { class: 'chart-legend', 'aria-hidden': 'true' }, legendItem('lg-line', 'Âge bio'), legendItem('lg-dash', 'Âge civil'), legendItem('lg-hollow', 'Calibrage')))) : null,
     h('section', { class: 'section', 'aria-labelledby': 't-table' }, secHead('Semaine par semaine', 't-table'),
       h('div', { class: 'card table-card' }, h('div', { class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': 'Tableau semaine par semaine' }, table),
-        note('Lignes en gris : calibrage (moins de 90 jours valides dans la fenêtre).'))));
+        curve.some(p => p.calibrating) ? note('Lignes en gris : calibrage (< 90 j).') : null)));
 }
 
 // ================= Prises de sang : suivi, saisie, sauvegarde =================
@@ -1483,8 +1437,7 @@ function renderTrend() {
 function renderBlood() {
   const list = blood.list;
   const kids = [
-    topbar({ title: 'Prises de sang', sub: blood.demo ? 'Démonstration : rien n\'est gardé' : 'Gardées sur ce téléphone', back: true }),
-    h('p', { class: 'page-lede' }, "Dans la mémoire de l'app, sur ce téléphone : jamais envoyées, jamais dans le Diagnostic. Les 9 analyses de ton âge bio, de la plus à la moins influente, dans les unités de ton compte rendu ; une prise de sang compte 12 mois."),
+    topbar({ title: 'Prises de sang', sub: blood.demo ? 'Mode démo' : '', back: true, right: infoBtn('sang', 'Comprendre la prise de sang') }),
     h('a', { class: 'btn btn-primary btn-block', href: '#bilan/nouveau' }, icon('plus'), 'Ajouter une prise de sang'),
   ];
   if (list.length) {
@@ -1511,14 +1464,13 @@ function renderBlood() {
             icon('next', 'list-chev'));
         }))));
   } else {
-    kids.push(note('Aucune prise de sang pour l\'instant. Garde ton compte rendu sous la main : la saisie prend deux minutes.'));
+    kids.push(note('Aucune prise de sang enregistrée.'));
   }
   kids.push(h('section', { class: 'section', 'aria-labelledby': 'b-save' }, secHead('Sauvegarde', 'b-save'),
     h('div', { class: 'card' },
-      h('p', { class: 'card-text' }, "Effacer les données de Chrome ou désinstaller l'app efface tes prises de sang. Garde une copie dans un fichier, sur ton téléphone."),
-      h('button', { class: 'btn btn-secondary', type: 'button', 'data-action': 'blood-export', disabled: !list.length }, icon('download'), 'Sauvegarder dans un fichier'),
+      h('button', { class: 'btn btn-secondary btn-first', type: 'button', 'data-action': 'blood-export', disabled: !list.length }, icon('download'), 'Sauvegarder en JSON'),
       h('button', { class: 'btn btn-secondary', type: 'button', 'data-action': 'blood-import' }, icon('upload'), 'Restaurer un fichier'),
-      note('Fichier dans Téléchargements. Ne le dépose jamais en ligne ni dans le dossier du site.'))));
+      note('Sauvegarde locale sur cet appareil, jamais envoyée.'))));
   fill($('v-sang'), kids);
 }
 
@@ -1584,7 +1536,6 @@ function renderBilanForm(param) {
         h('label', { class: 'field-label', for: 'f-date' }, 'Date du prélèvement'),
         h('span', { class: 'field-box' }, h('input', { class: 'field-input', id: 'f-date', name: 'date', type: 'date', required: true, max: today, value: editing?.date ?? today, 'aria-describedby': 'e-date' })),
         h('p', { class: 'field-error', id: 'e-date', hidden: true }))),
-    note(`Les 9 analyses de ton âge bio, de la plus à la moins influente. Poids : part de l'analyse dans les écarts d'âge bio dus à la prise de sang ; les 3 premières font ${BLOOD_PARETO.get(BLOOD_ORDER[2]).cum}${NBSP}%. Remplis ce qui figure sur ton compte rendu, dans son unité : une case vide en haut de liste, c'est l'analyse à demander en priorité au prochain bilan.`),
     h('div', { class: 'card field-set', role: 'group', 'aria-labelledby': 'fs-blood' },
       h('p', { class: 'card-title', id: 'fs-blood' }, 'Analyses, par poids'),
       BLOOD_ORDER.map(field)),
@@ -1654,7 +1605,7 @@ function renderBilanForm(param) {
     saveBilan(form, editing, { unitSel, switched });
   });
   fill($('v-bilan'),
-    topbar({ title: editing ? 'Prise de sang' : 'Nouvelle prise de sang', sub: editing ? dayMonthYear(editing.date) : 'Gardée sur ce téléphone', back: true }),
+    topbar({ title: editing ? 'Prise de sang' : 'Nouvelle prise de sang', sub: editing ? dayMonthYear(editing.date) : '', back: true, right: infoBtn('sang', 'Comprendre les analyses') }),
     form);
 }
 function saveBilan(form, editing, { unitSel, switched }) {
@@ -1769,7 +1720,7 @@ function renderPlus() {
     icon('next', 'list-chev'));
   const period = r.firstKey && r.lastKey ? `Du ${clock.date(utc(r.firstKey) + 43200000)} au ${clock.date(utc(r.lastKey) + 43200000)}` : '—';
   $('v-plus').replaceChildren(
-    topbar({ title: 'Plus' }),
+    topbar({ title: 'Plus', large: true }),
     h('section', { class: 'section', 'aria-labelledby': 'p-sync' }, secHead('Synchronisation', 'p-sync'),
       h('div', { class: 'card' },
         kvList([
@@ -1799,9 +1750,11 @@ function renderPlus() {
       h('div', { class: 'card list' },
         row('#methode', 'doc', 'Méthode et barèmes', 'Calcul, cadence, sources'),
         h('button', { class: 'list-row', type: 'button', 'data-sheet': 'age' }, h('span', { class: 'list-icon' }, icon('orb')),
-          h('span', { class: 'list-main' }, h('span', { class: 'list-label' }, "L'âge bio"), h('span', { class: 'list-sub' }, 'Provisoire, officiel, calibrage')), icon('next', 'list-chev')),
+          h('span', { class: 'list-main' }, h('span', { class: 'list-label' }, "L'âge bio"), h('span', { class: 'list-sub' }, 'Provisoire, officiel, fiabilité')), icon('next', 'list-chev')),
         h('button', { class: 'list-row', type: 'button', 'data-sheet': 'rythme' }, h('span', { class: 'list-icon' }, icon('trend')),
-          h('span', { class: 'list-main' }, h('span', { class: 'list-label' }, 'Le rythme de vieillissement'), h('span', { class: 'list-sub' }, 'De −1,0x à 3,0x')), icon('next', 'list-chev')))),
+          h('span', { class: 'list-main' }, h('span', { class: 'list-label' }, 'Le rythme de vieillissement'), h('span', { class: 'list-sub' }, 'De −1,0x à 3,0x')), icon('next', 'list-chev')),
+        h('button', { class: 'list-row', type: 'button', 'data-sheet': 'sang' }, h('span', { class: 'list-icon' }, icon('drop')),
+          h('span', { class: 'list-main' }, h('span', { class: 'list-label' }, 'Prise de sang'), h('span', { class: 'list-sub' }, '9 marqueurs PhenoAge, poids')), icon('next', 'list-chev')))),
     h('section', { class: 'section', 'aria-labelledby': 'p-help' }, secHead('Aide', 'p-help'),
       h('div', { class: 'card list' },
         row('#diagnostic', 'pulse', 'Diagnostic', 'Structure de l\'export, à transmettre tel quel'),
@@ -1875,24 +1828,43 @@ const SHEETS = {
     const r = state.data?.result;
     const off = r?.official;
     const p = off ? null : r?.provisional;
-    const kids = [h('p', null, "Ton âge bio estime l'âge de ton corps d'après 8 indicateurs de sommeil, d'activité et de forme mesurés par ton bracelet, et d'après ta dernière prise de sang si tu l'as saisie. Chacun ajoute ou retire des années à ton âge civil.")];
+    const m = state.data ? ageModel() : null;
+    const kids = [h('p', null, "Ton âge bio estime l'âge de ton corps d'après 8 indicateurs mesurés par ton bracelet, et d'après ta dernière prise de sang si tu l'as saisie. Chacun ajoute ou retire des années à ton âge civil.")];
     if (off) {
+      const nextText = off.paused
+        ? `en pause (encore ${plural(r.unlock?.nightsToGo ?? 0, 'nuit')})`
+        : finite(off.nextUpdateDays)
+          ? (off.nextUpdateDays <= 1 ? 'demain' : `dans ${off.nextUpdateDays} j`)
+          : null;
       kids.push(kvList([
-        ['Âge bio', `${fmtAge(off.bio)} ans`], ['Âge civil', `${nf1.format(round1(off.civil))} ans`], ['Écart', `${signed1(off.gap)} ${yearWord(off.gap)}`],
+        ['Âge bio', `${fmtAge(off.bio)} ans`],
+        ['Âge civil', `${nf1.format(round1(off.civil))} ans`],
+        ['Écart', `${signed1(off.gap)} ${yearWord(off.gap)}`],
         ...(finite(off.interval?.lo) ? [['Intervalle à 95 %', `${fmtAge(off.interval.lo)} à ${fmtAge(off.interval.hi)} ans`]] : []),
-        ...(finite(off.reliability?.score) ? [['Fiabilité', relText(off.reliability.score)]] : []),
-        ['Calculé le', longDay(off.key)], ['Jours valides', `${int(off.validDays ?? 0)} sur 182`],
+        ...(finite(off.reliability?.score) ? [['Fiabilité', h('button', { class: 'sheet-inline-btn', type: 'button', 'data-sheet': 'fiabilite' }, `${relText(off.reliability.score)} · détail`)]] : []),
+        ...(nextText ? [['Prochaine mise à jour', nextText]] : []),
+        ['Calculé le', longDay(off.key)],
+        ['Jours valides', `${int(off.validDays ?? 0)} sur 182`],
       ]));
     } else if (p) {
       kids.push(kvList([
-        ['Âge bio provisoire', `${fmtAge(p.bio)} ans`], ['Âge civil', `${nf1.format(round1(p.civil))} ans`], ['Écart', `${signed1(p.gap)} ${yearWord(p.gap)}`],
-        ['Fiabilité', relText(p.reliability?.score)], ['Calculé le', longDay(p.key)],
+        ['Âge bio provisoire', `${fmtAge(p.bio)} ans`],
+        ['Âge civil', `${nf1.format(round1(p.civil))} ans`],
+        ['Écart', `${signed1(p.gap)} ${yearWord(p.gap)}`],
+        ['Fiabilité', h('button', { class: 'sheet-inline-btn', type: 'button', 'data-sheet': 'fiabilite' }, `${relText(p.reliability?.score)} · détail`)],
+        ['Calculé le', longDay(p.key)],
       ]));
     }
+    const items = m?.kind === 'value' ? upcomingItems(r, m) : [];
+    if (items.length) {
+      kids.push(h('h3', null, 'À venir'),
+        h('ul', { class: 'scale-list' }, items.map(x => h('li', null, h('b', null, x.what), h('span', null, x.when)))));
+    }
     kids.push(h('h3', null, 'Provisoire'),
-      h('p', null, "Avant la valeur officielle, ton âge bio est calculé chaque jour sur tes données disponibles ; la fiabilité dit à quel point il peut encore bouger."),
+      h('p', null, "Avant la valeur officielle, ton âge bio est calculé chaque jour sur tes données disponibles ; la fiabilité indique la quantité de données accumulées."),
       h('h3', null, 'Officiel, chaque dimanche'),
-      h('p', null, 'Dès 21 nuits valides sur les 31 derniers jours ; en dessous, il se met en pause. Pendant les 90 premiers jours valides (calibrage), il bouge davantage. L\'aperçu du jour annonce la valeur de dimanche.'),
+      h('p', null, 'Débloqué avec au moins 21 nuits valides sur les 31 derniers jours (sinon en pause). Pendant les 90 premiers jours valides (calibrage), il évolue davantage. L\'aperçu du jour reflète les données jusqu\'à aujourd\'hui.'),
+      h('p', { class: 'note' }, 'Estimation personnelle fondée sur la littérature scientifique, pas un avis médical.'),
       linkCta('Méthode complète', '#methode'));
     return { title: "L'âge bio", kids };
   },
@@ -1904,7 +1876,6 @@ const SHEETS = {
     const row = (v, t) => h('li', null, h('b', { class: 'num' }, v), h('span', null, t));
     const kids = [];
     if (finite(rel?.score)) {
-      // Indicateurs continus pas encore mesurés (ils comptent 0 dans la fiabilité).
       const pending = (calc.CONFIG?.RELIABILITY_IDS ?? [])
         .filter(id => !src.indicators?.find(x => x.id === id)?.present)
         .map(id => IND[id].name.replace(/ \(.*\)$/, '').toLowerCase());
@@ -1929,6 +1900,54 @@ const SHEETS = {
       linkCta('Méthode complète', '#methode'));
     return { title: 'Fiabilité', kids };
   },
+  sang: () => {
+    const src = state.data?.result?.official ?? state.data?.result?.provisional ?? null;
+    const b = src?.blood ?? null;
+    const known = (b?.items ?? []).filter(x => x.value !== null).sort(byInfluence);
+    const missing = (b?.items ?? []).filter(x => x.value === null).sort(byInfluence);
+    const kids = [
+      h('p', null, "Les 9 marqueurs de PhenoAge (Levine 2018), comparés aux médianes d'adultes du même âge et du même sexe (NHANES). Une prise de sang compte pendant 12 mois."),
+      h('p', null, "Tes bilans et unités restent uniquement dans la mémoire locale de l'app sur cet appareil : jamais envoyés, jamais dans le Diagnostic."),
+    ];
+    if (known.length && missing.length) {
+      const strongest = Math.max(...known.map(x => influence(x.id)));
+      const ahead = missing.filter(x => influence(x.id) > strongest).length;
+      kids.push(
+        h('h3', null, 'À demander au prochain bilan'),
+        ahead ? h('p', null, `${ahead === 1 ? 'La première pèse' : `Les ${COUNT_WORD[ahead] ?? ahead} premières pèsent`} plus que chacune de tes analyses actuelles.`) : null,
+        h('ul', { class: 'scale-list' }, missing.map(x => h('li', null, h('b', { class: 'num' }, weightText(x.id)), h('span', null, IND[x.id].name)))));
+    } else if (!known.length) {
+      kids.push(
+        h('h3', null, 'Analyses les plus influentes'),
+        h('p', null, `Les 3 premières pèsent ${BLOOD_PARETO.get(BLOOD_ORDER[2]).cum}${NBSP}% du poids sanguin (une NFS avec IDR donne 4 des 9 marqueurs).`),
+        h('ul', { class: 'scale-list' }, BLOOD_ORDER.slice(0, 5).map(id => h('li', null, h('b', { class: 'num' }, weightText(id)), h('span', null, IND[id].name)))));
+    }
+    if (route?.screen !== 'sang' && route?.screen !== 'bilan') kids.push(linkCta('Mes prises de sang', '#sang'));
+    kids.push(linkCta('Méthode complète', '#methode'));
+    return { title: 'Prise de sang', kids };
+  },
+  organes: () => ({
+    title: 'Âge par organe',
+    kids: [
+      h('p', null, "Estimation indicative : âge civil + impact des seules analyses disponibles pour l'organe (1 à 4 marqueurs par système, classement de Levine 2018)."),
+      h('ul', { class: 'scale-list' },
+        h('li', null, h('b', null, 'Foie'), h('span', null, 'albumine, phosphatases alcalines')),
+        h('li', null, h('b', null, 'Reins'), h('span', null, 'créatinine')),
+        h('li', null, h('b', null, 'Métabolisme'), h('span', null, 'glycémie à jeun')),
+        h('li', null, h('b', null, 'Inflammation'), h('span', null, 'CRP')),
+        h('li', null, h('b', null, 'Immunité / sang'), h('span', null, 'lymphocytes, VGM, IDR, leucocytes'))),
+      linkCta('Méthode complète', '#methode'),
+    ],
+  }),
+  jours: () => ({
+    title: 'Légende du tableau',
+    kids: [
+      h('ul', { class: 'scale-list' },
+        h('li', null, h('b', null, '*'), h('span', null, 'jour en cours (données partielles)')),
+        h('li', null, h('b', null, '°'), h('span', null, 'jour non valide (< 16 h de FC), ignoré du calcul'))),
+      h('p', null, 'Le sommeil et la fréquence cardiaque de repos sont rattachés au jour où la nuit se termine.'),
+    ],
+  }),
   rythme: () => {
     const off = state.data?.result?.official;
     const soon = (state.data?.result?.upcoming ?? []).find(u => u.id === 'pace');
@@ -2078,7 +2097,7 @@ function resolve({ screen, param, sheet }) {
     if (!p) sc = 'sang';
   }
   let sh = sheet && SHEETS[sheet] ? sheet : null;
-  if (sh && !state.data && sh !== 'rythme' && sh !== 'sommeil') sh = null;
+  if (sh && !state.data && !['rythme', 'sommeil', 'sang', 'organes'].includes(sh)) sh = null;
   return { screen: sc, param: p, sheet: sh, key: `${sc}/${p}` };
 }
 const hashOf = r => `#${r.screen}${r.param ? `/${r.param}` : ''}${r.sheet ? `?fiche=${r.sheet}` : ''}`;
