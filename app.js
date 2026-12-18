@@ -941,8 +941,8 @@ function upcomingItems(r, m) {
   if (!r) return [];
   const items = (r.upcoming ?? []).map(u => ({
     what: UPCOMING[u.id] ?? u.id,
-    when: u.date ? `le ${dayMonth(u.date)}` : `dans ${plural(u.count, ...u.unit)}`,
-    at: u.date ?? addDays(r.lastKey, u.count),
+    when: u.date ? `le ${dayMonth(u.date)}` : u.paused ? 'à la reprise de la valeur officielle' : `dans ${plural(u.count, ...u.unit)}`,
+    at: u.date ?? (u.paused ? '9998' : addDays(r.lastKey, u.count)),
   }));
   const groups = new Map();
   for (const ind of m?.indicators ?? []) {
@@ -956,13 +956,31 @@ function upcomingItems(r, m) {
   items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   return items;
 }
+// Section toujours visible : jauge officielle, sinon jauge provisoire (aperçu du jour, nettement signalée), sinon explication
+// tirée des conditions du moteur (r.upcoming, r.paceInfo) : le rythme ne dépend que des jours écoulés, pas des nuits valides.
 function paceSection(m, animate) {
-  if (!finite(m.pace)) return null;
-  return h('section', { class: 'pace', 'aria-labelledby': 'pace-title' },
-    h('div', { class: 'pace-head' },
-      h('h2', { class: 'pace-title', id: 'pace-title' }, 'Rythme de vieillissement'),
-      infoBtn('rythme', 'Comprendre le rythme de vieillissement', 'icon-btn-sm')),
-    gauge(m, { animate }));
+  const r = state.data.result;
+  const head = h('div', { class: 'pace-head' },
+    h('h2', { class: 'pace-title', id: 'pace-title' }, 'Rythme de vieillissement'),
+    infoBtn('rythme', 'Comprendre le rythme de vieillissement', 'icon-btn-sm'));
+  const section = (...kids) => h('section', { class: 'pace', 'aria-labelledby': 'pace-title' }, head, ...kids);
+  if (finite(m.pace)) return section(gauge(m, { animate }));
+  const up = (r.upcoming ?? []).find(u => u.id === 'pace') ?? null;
+  const date = up?.date ?? null;
+  const pv = r.preview?.pace;
+  if (m.official && finite(pv?.value)) {
+    return section(
+      gauge({ pace: pv.value, prevPace: null, paceState: pv.state }, { animate }),
+      note(`Rythme provisoire d'aujourd'hui, pas encore officiel.${date ? ` Le rythme officiel arrive dimanche ${dayMonth(date)}.` : ''}`));
+  }
+  const pi = r.paceInfo;
+  let text;
+  if (!m.official && !m.provisional) text = 'Pas de rythme cette semaine : moins de 31 jours de données à cette date.';
+  else if (up?.paused) text = `Rythme officiel en pause avec la valeur officielle : il reprend dès que 21 nuits valides sur 31 sont de nouveau atteintes${finite(r.unlock?.nightsToGo) && r.unlock.nightsToGo > 0 ? ` (encore ${plural(r.unlock.nightsToGo, 'nuit')})` : ''}.`;
+  else if (date) text = `Rythme disponible le ${dayMonth(date)} : il faut plus de 30 jours de données pour comparer tes 30 derniers jours à tes 6 derniers mois.`;
+  else if (pi) text = `Il faut plus de 30 jours de données : encore ${plural(Math.max(1, 31 - pi.elapsed), 'jour')}.`;
+  else text = 'Le rythme n\'est pas encore calculable.';
+  return section(note(text));
 }
 function indSection(g, m) {
   const list = g.ids.map(id => m.indicators.find(x => x.id === id) ?? { id, present: false, reason: '', delta: 0 });
@@ -1103,14 +1121,19 @@ function renderToday() {
       soon ? h('span', { class: 'dial-val is-soon' }, soon)
         : h('span', { class: 'dial-val' }, h('b', { class: 'num' }, main), unit ? h('small', null, unit) : null)),
     h('span', { class: 'dial-label' }, label, icon('next')));
-  const pace = off?.pace?.value ?? r.provisional?.pace?.value;
-  const paceDate = finite(pace) ? null : (r.upcoming ?? []).find(u => u.id === 'pace')?.date ?? null;
+  // Priorité à l'officiel ; sans lui, l'aperçu du jour puis la valeur provisoire (cadran marqué « provisoire »).
+  const official = off?.pace?.value;
+  const pace = official ?? r.preview?.pace?.value ?? r.provisional?.pace?.value;
+  const paceIsProvisional = !finite(official) && finite(pace);
+  const paceUp = finite(pace) ? null : (r.upcoming ?? []).find(u => u.id === 'pace') ?? null;
+  const paceDate = paceUp?.date ?? null;
+  const pacePaused = Boolean(paceUp?.paused);
   const dials = h('div', { class: 'dials' },
     dial({ label: 'Sommeil', main: last ? int(last.performance) : '—', unit: last ? '%' : '', frac: last ? last.performance / 100 : 0, cls: 'dial-sleep', href: '#sommeil', aria: last ? `Sommeil : performance ${pct(last.performance)} la dernière nuit` : 'Sommeil : aucune nuit valide' }),
     dial({ label: 'Régularité', main: finite(last?.regularity) ? int(last.regularity) : '—', unit: finite(last?.regularity) ? '%' : '', frac: finite(last?.regularity) ? last.regularity / 100 : 0, cls: `dial-reg ${band(last?.regularity, 70, 85)}`, href: '#sommeil', aria: finite(last?.regularity) ? `Régularité : ${pct(last.regularity)} la dernière nuit` : 'Régularité : pas encore calculée' }),
-    dial({ label: 'Rythme', main: finite(pace) ? fmtPace(pace) : '—', unit: '', frac: finite(pace) ? (clamp(pace, -1, 3) + 1) / 4 : 0, cls: 'dial-pace', href: '#age',
-      soon: paceDate ? dayMonth(paceDate) : null,
-      aria: finite(pace) ? `Rythme de vieillissement : ${num1(pace)} fois` : paceDate ? `Rythme de vieillissement : disponible le ${dayMonth(paceDate)}` : 'Rythme : pas encore disponible' }));
+    dial({ label: paceIsProvisional ? 'Rythme (prov.)' : 'Rythme', main: finite(pace) ? fmtPace(pace) : '—', unit: '', frac: finite(pace) ? (clamp(pace, -1, 3) + 1) / 4 : 0, cls: 'dial-pace', href: '#age',
+      soon: paceDate ? dayMonth(paceDate) : pacePaused ? 'En pause' : null,
+      aria: finite(pace) ? `Rythme de vieillissement${paceIsProvisional ? ' provisoire' : ''} : ${num1(pace)} fois` : pacePaused ? 'Rythme de vieillissement : en pause avec la valeur officielle' : paceDate ? `Rythme de vieillissement : disponible le ${dayMonth(paceDate)}` : 'Rythme : pas encore disponible' }));
   fill($('v-aujourdhui'),
     topbar({ title: "Aujourd'hui", sub: syncLine(), subId: 'today-sub', large: true }),
     staleBanner(),
@@ -1955,7 +1978,8 @@ const SHEETS = {
     return {
       title: 'Rythme de vieillissement',
       kids: [
-        soon ? h('p', { class: 'notice' }, `Disponible le ${dayMonth(soon.date)} : il faut plus de 30 jours de données pour comparer tes 30 derniers jours au reste.`) : null,
+        soon?.date ? h('p', { class: 'notice' }, `Disponible le ${dayMonth(soon.date)} : il faut plus de 30 jours de données pour comparer tes 30 derniers jours au reste.`) : null,
+        soon?.paused ? h('p', { class: 'notice' }, 'En pause avec la valeur officielle : il reprend dès que 21 nuits valides sur 31 sont de nouveau atteintes.') : null,
         h('p', null, 'Le rythme compare tes 30 derniers jours à tes 6 derniers mois. Il dit à quelle vitesse ton âge bio avancerait si tes habitudes récentes duraient six mois.'),
         h('ul', { class: 'scale-list' },
           row(`${MINUS}1,0x`, 'ou moins : ton âge bio baisse nettement'),

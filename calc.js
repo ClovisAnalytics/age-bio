@@ -1431,7 +1431,28 @@ export function analyze(base, opts = {}) {
         ? { id: 'official', count: out.unlock.nightsToGo, unit: ['nuit valide', 'nuits valides'] }
         : { id: 'official', date: sundayOnOrAfter(addDays(L, 1)) });
     }
-    if (!recentAt(L)) out.upcoming.push({ id: 'pace', date: addDays(first, CONFIG.PACE_WINDOW_DAYS + 1) });
+    // Le rythme officiel dépend du dimanche de la valeur (recentAt(e.key)), pas d'aujourd'hui : on teste le même jour,
+    // sinon aucune date n'est annoncée pendant la semaine où seul l'aperçu a un rythme.
+    // L = jour de la dernière donnée (pas forcément aujourd'hui). Valeur officielle en pause : le dimanche théorique peut
+    // être passé, on annonce alors le prochain dimanche strictement après L.
+    const paceKey = out.official?.key ?? L;
+    const paceFrom = addDays(first, CONFIG.PACE_WINDOW_DAYS + 1);
+    if (!recentAt(paceKey)) {
+      const nextEligible = paceFrom > L ? paceFrom : addDays(L, 1);
+      // Valeur officielle en pause : le prochain dimanche dépend du déblocage (21 nuits valides sur 31), pas d'une date.
+      if (out.official?.paused) out.upcoming.push({ id: 'pace', paused: true, date: null });
+      else out.upcoming.push({ id: 'pace', date: out.official ? sundayOnOrAfter(nextEligible) : paceFrom });
+    }
+    // Diagnostic : comptages et dates seulement.
+    out.paceInfo = {
+      first,
+      elapsed: dayDiff(first, L),
+      thresholdDate: paceFrom,
+      previewReady: recentAt(L),
+      officialReady: out.official ? recentAt(out.official.key) : false,
+      officialKey: out.official?.key ?? null,
+      nextOfficialKey: unlocked(L) ? sundayOnOrAfter(addDays(L, 1)) : null,
+    };
   }
 
   // ---- Sommeil : dernière nuit valide, moyenne des 7 dernières ----
@@ -2259,6 +2280,13 @@ export function calcDiagnostic(data) {
     lines.push(wrap('  Indicateurs : ', presence(p)));
   } else if (!o) {
     lines.push('  Valeur provisoire : non (ni nuit ni jour valide exploitable)');
+  }
+  const pi = r.paceInfo;
+  if (pi) {
+    const up = (r.upcoming ?? []).find(u => u.id === 'pace');
+    lines.push(`  Rythme : première donnée ${dmy(pi.first)} · ${plural(pi.elapsed, 'jour')} écoulés · seuil (> ${CONFIG.PACE_WINDOW_DAYS} j) atteint le ${dmy(pi.thresholdDate)} : ${yesNo(pi.previewReady)}`);
+    lines.push(`  Rythme provisoire (aperçu ou valeur provisoire) : ${yesNo(r.preview?.pace ?? r.provisional?.pace)} · officiel : ${yesNo(o?.pace)}${o && !o.pace ? ' (dimanche de la valeur trop proche de la première donnée)' : ''}`);
+    lines.push(`  Dernière valeur officielle : ${pi.officialKey ? dmy(pi.officialKey) : 'aucune'} · prochaine estimée : ${pi.nextOfficialKey ? dmy(pi.nextOfficialKey) : 'indéterminée (déblocage non atteint)'}${up?.date ? ` · rythme officiel attendu le ${dmy(up.date)}` : up?.paused ? ' · rythme officiel en attente de la reprise de la valeur officielle' : ''}`);
   }
   lines.push(`  Aperçu quotidien : ${yesNo(r.preview)} · points de courbe : ${fmt(r.curve?.length ?? 0)} · leviers : ${fmt(r.levers?.length ?? 0)}`);
   return lines.join('\n');
