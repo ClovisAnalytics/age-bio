@@ -964,14 +964,15 @@ function paceSection(m, animate) {
     h('h2', { class: 'pace-title', id: 'pace-title' }, 'Rythme de vieillissement'),
     infoBtn('rythme', 'Comprendre le rythme de vieillissement', 'icon-btn-sm'));
   const section = (...kids) => h('section', { class: 'pace', 'aria-labelledby': 'pace-title' }, head, ...kids);
-  if (finite(m.pace)) return section(gauge(m, { animate }));
   const up = (r.upcoming ?? []).find(u => u.id === 'pace') ?? null;
   const date = up?.date ?? null;
   const pv = r.preview?.pace;
-  if (m.official && finite(pv?.value)) {
-    return section(
-      gauge({ pace: pv.value, prevPace: null, paceState: pv.state }, { animate }),
-      note(`Rythme provisoire d'aujourd'hui, pas encore officiel.${date ? ` Le rythme officiel arrive dimanche ${dayMonth(date)}.` : ''}`));
+  const provNote = () => note(`Rythme de vieillissement provisoire, pas encore officiel.${date ? ` Le rythme officiel arrive dimanche ${dayMonth(date)}.` : ''}`);
+  // Rythme officiel d'abord ; une jauge provisoire (valeur provisoire sans officiel) porte toujours la mention.
+  if (finite(m.pace)) return section(gauge(m, { animate }), m.provisional ? provNote() : null);
+  // Sans rythme officiel ni provisoire propre : aperçu du jour (semaine officielle courante ou valeur provisoire seulement).
+  if ((m.official || m.provisional) && finite(pv?.value)) {
+    return section(gauge({ pace: pv.value, prevPace: null, paceState: pv.state }, { animate }), provNote());
   }
   const pi = r.paceInfo;
   let text;
